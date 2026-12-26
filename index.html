@@ -1,1 +1,229 @@
+ 
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Eclipse RPG</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#100d20;color:white;font:16px system-ui;touch-action:none}
+canvas{position:fixed;inset:0}
+button{background:#33234e;color:white;border:1px solid #a98be8;border-radius:12px;padding:13px;margin:5px;font-weight:bold}
+#screen{position:fixed;inset:0;display:grid;place-content:center;text-align:center;background:radial-gradient(#392653,#090815);z-index:5}
+h1{letter-spacing:5px}
+#hud{position:fixed;inset:0;pointer-events:none;padding:15px}
+#hud button,#panel{pointer-events:auto}
+#actions{position:absolute;right:10px;bottom:20px}
+#move{position:absolute;left:15px;bottom:20px;display:grid;grid-template-columns:repeat(3,48px)}
+#move button{padding:12px;margin:2px}
+#panel{position:absolute;top:18%;left:8%;right:8%;background:#18132aee;padding:20px;border:1px solid #9973d8;border-radius:15px}
+small{color:#c3b2e5}
+</style>
+
+<div id="screen"><h1>TAVIZIN STUDIOS</h1></div>
+
+<div id="hud" hidden>
+<b id="stats"></b><br>
+<button onclick="menu('events')">Eventos</button>
+<button onclick="menu('heroes')">Heróis</button>
+<button onclick="menu('skills')">Poderes</button>
+<div id="panel" hidden></div>
+<div id="move">
+<span></span>
+<button data-d="0,-1">▲</button>
+<span></span>
+<button data-d="-1,0">◀</button>
+<button data-d="0,1">▼</button>
+<button data-d="1,0">▶</button>
+</div>
+<div id="actions">
+<button onclick="hit(false)">Ataque</button>
+<button onclick="hit(true)">Poder</button>
+</div>
+</div>
+
+<script type="module">
+import * as T from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+const $=id=>document.getElementById(id);
+const screen=$('screen'),hud=$('hud'),panel=$('panel');
+const scene=new T.Scene();
+scene.background=new T.Color(0x22223e);
+scene.fog=new T.Fog(0x22223e,20,65);
+const camera=new T.PerspectiveCamera(60,innerWidth/innerHeight,.1,100);
+const r=new T.WebGLRenderer({antialias:true});
+r.setSize(innerWidth,innerHeight);
+r.setPixelRatio(Math.min(devicePixelRatio,1.5));
+document.body.prepend(r.domElement);
+scene.add(new T.HemisphereLight(0xc7caff,0x42334e,2));
+let light=new T.DirectionalLight(0xffdfbc,2);
+light.position.set(5,12,4);
+scene.add(light);
+
+function mesh(g,c,x,y,z,parent=scene){
+let m=new T.Mesh(g,new T.MeshStandardMaterial({color:c,flatShading:true}));
+m.position.set(x,y,z);
+parent.add(m);
+return m;
+}
+
+mesh(new T.PlaneGeometry(100,100),0x34463f,0,0,0).rotation.x=-Math.PI/2;
+
+for(let i=0;i<45;i++){
+let x=Math.sin(i*17)*25,z=Math.cos(i*7)*25;
+mesh(new T.CylinderGeometry(.15,.3,2,7),0x594331,x,1,z);
+mesh(new T.ConeGeometry(1.2,3,7),0x254b48,x,3,z);
+}
+
+for(let i=0;i<8;i++){
+let x=-15+i*4;
+mesh(new T.BoxGeometry(3,3,3),0x847d83,x,1.5,-13);
+mesh(new T.ConeGeometry(2.5,2,4),0x493354,x,4,-13).rotation.y=Math.PI/4;
+}
+
+const colors=[0x7146c8,0x65c9ff,0xe55c36];
+const names=['Kael','Lyra','Ren'];
+let state={hero:0,xp:0,level:1,gold:0,skill:1};
+try{Object.assign(state,JSON.parse(localStorage.eclipse||'{}'))}catch{}
+
+function actor(c){
+let g=new T.Group();
+scene.add(g);
+mesh(new T.CapsuleGeometry(.35,.65,4,8),c,0,1.05,0,g);
+mesh(new T.SphereGeometry(.29,12,10),0xf3c7a8,0,1.83,0,g);
+mesh(new T.ConeGeometry(.35,.48,7),0x202034,0,2.03,0,g);
+for(let s of [-1,1]){
+mesh(new T.CapsuleGeometry(.12,.45,3,6),0x222238,s*.18,.42,0,g);
+mesh(new T.CapsuleGeometry(.11,.48,3,6),c,s*.45,1.1,0,g);
+}
+return g;
+}
+
+let player=actor(colors[state.hero]);
+mesh(new T.BoxGeometry(.09,1.2,.16),0xd8d8ff,.62,1,.15,player);
+let enemies=[];
+
+function spawn(){
+let g=actor(0x8a354f);
+g.position.set((Math.random()-.5)*18,0,-3-Math.random()*15);
+enemies.push({g,hp:3});
+}
+for(let i=0;i<7;i++)spawn();
+
+let active=false,dir=[0,0],cool=0,flash=0;
+
+function save(){
+try{localStorage.eclipse=JSON.stringify(state)}catch{}
+$('stats').textContent=names[state.hero]+' • Nv. '+state.level+' • XP '+state.xp+'/5 • '+state.gold+' cristais';
+}
+
+window.hit=(power)=>{
+if(!active||cool>0)return;
+cool=power?1.8:.4;
+flash=power?.5:.2;
+for(let e of [...enemies]){
+if(e.g.position.distanceTo(player.position)<(power?5:2.6)){
+e.hp-=power?state.skill+1:1;
+if(e.hp<=0){
+scene.remove(e.g);
+enemies.splice(enemies.indexOf(e),1);
+state.gold+=10;
+if(++state.xp>=5){state.xp=0;state.level++}
+spawn();
+save();
+}
+}
+}
+};
+
+window.menu=(type)=>{
+panel.hidden=false;
+panel.innerHTML='<button onclick="document.getElementById(\'panel\').hidden=true">Fechar</button>'+
+(type==='events'?
+'<h2>Festival do Eclipse</h2><p>Derrote inimigos e ganhe cristais. Ren e Lyra disponíveis para teste.</p><small>Evento local demonstrativo</small>':
+type==='heroes'?
+'<h2>Personagens</h2>'+names.map((n,i)=>`<button onclick="choose(${i})">${n}</button>`).join(''):
+'<h2>Evolução</h2><p>Poder nível '+state.skill+'</p><button onclick="upgrade()">Melhorar por 20 cristais</button>');
+};
+
+window.choose=i=>{
+state.hero=i;
+player.children[0].material.color.setHex(colors[i]);
+save();
+panel.hidden=true;
+};
+
+window.upgrade=()=>{
+if(state.gold>=20){
+state.gold-=20;
+state.skill++;
+save();
+menu('skills');
+}
+};
+
+document.querySelectorAll('[data-d]').forEach(b=>{
+b.onpointerdown=e=>{
+b.setPointerCapture(e.pointerId);
+dir=b.dataset.d.split(',').map(Number);
+};
+b.onpointerup=b.onpointercancel=()=>dir=[0,0];
+});
+
+let keys={};
+onkeydown=e=>keys[e.key]=true;
+onkeyup=e=>keys[e.key]=false;
+
+window.start=()=>{
+screen.hidden=true;
+screen.style.display='none';
+hud.hidden=false;
+active=true;
+save();
+};
+
+window.demo=()=>alert('Login demonstrativo. Use visitante.');
+
+setTimeout(()=>{
+screen.innerHTML='<h1>ECLIPSE</h1><p>ASCENSÃO DAS SOMBRAS</p><button onclick="demo()">Google</button><button onclick="demo()">Facebook</button><button onclick="demo()">Apple</button><button onclick="start()">Jogar como visitante</button><small>Protótipo 0.1 • Tavizin Studios</small>';
+},1800);
+
+let clock=new T.Clock();
+const ring=mesh(new T.TorusGeometry(1.7,.07,6,40),0xb695ff,0,.2,0);
+ring.rotation.x=Math.PI/2;
+ring.visible=false;
+
+function loop(){
+requestAnimationFrame(loop);
+let dt=Math.min(clock.getDelta(),.05);
+if(active){
+let x=dir[0]+(keys.ArrowRight?1:0)-(keys.ArrowLeft?1:0);
+let z=dir[1]+(keys.ArrowDown?1:0)-(keys.ArrowUp?1:0);
+player.position.x=T.MathUtils.clamp(player.position.x+x*5*dt,-27,27);
+player.position.z=T.MathUtils.clamp(player.position.z+z*5*dt,-27,27);
+if(x||z)player.rotation.y=Math.atan2(x,z);
+for(let e of enemies){
+let v=player.position.clone().sub(e.g.position);
+if(v.length()<10&&v.length()>1.5)
+e.g.position.addScaledVector(v.normalize(),dt*1.1);
+}
+cool-=dt;
+flash-=dt;
+ring.visible=flash>0;
+ring.position.set(player.position.x,.2,player.position.z);
+}
+camera.position.lerp(player.position.clone().add(new T.Vector3(0,6,9)),.12);
+camera.lookAt(player.position.clone().add(new T.Vector3(0,1,0)));
+r.render(scene,camera);
+}
+
+loop();
+
+onresize=()=>{
+camera.aspect=innerWidth/innerHeight;
+camera.updateProjectionMatrix();
+r.setSize(innerWidth,innerHeight);
+};
+</script>
+</html>
 
